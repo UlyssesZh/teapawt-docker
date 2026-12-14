@@ -1,7 +1,8 @@
 # teapawt Docker image
 
-Build and publish a Docker image for the default branch of
-[4cuck/teapawt](https://github.com/4cuck/teapawt) daily.
+The daily workflow checks the default branch of
+[4cuck/teapawt](https://github.com/4cuck/teapawt) and builds, tests, and
+publishes an image only if GHCR lacks a tag for that commit.
 
 ## Local build
 
@@ -20,7 +21,7 @@ from the image.
 ```sh
 printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > .env
 mkdir -p config
-docker compose run --rm --no-deps -T teapawt cat config/teapot.example.toml > config/teapot.toml
+curl -sL https://github.com/4cuck/teapawt/raw/master/config/teapot.example.toml -o config/teapot.toml
 ```
 
 Then edit `config/teapot.toml` according to the

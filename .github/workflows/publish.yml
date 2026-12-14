@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '27 12 * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: Build and push even if the upstream commit is already published
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -40,10 +45,37 @@ jobs:
       - name: Set lowercase image name
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/teapawt" >> "$GITHUB_ENV"
 
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check upstream commit tag on GHCR
+        id: check
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+          REVISION: ${{ steps.upstream.outputs.commit }}
+        run: |
+          ref="$IMAGE:$REVISION"
+          if [[ "$FORCE" == true ]]; then
+            echo "Forcing build of $ref"
+          elif result=$(docker manifest inspect "$ref" 2>&1); then
+            echo "$ref is already published. Skipping build."
+            exit 0
+          elif [[ "$result" != "manifest unknown"* && "$result" != "no such manifest:"* ]]; then
+            echo "$result" >&2
+            exit 1
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
+        if: steps.check.outputs.build == 'true'
         uses: docker/setup-buildx-action@v4
 
       - name: Build and load image
+        if: steps.check.outputs.build == 'true'
         uses: docker/build-push-action@v7
         with:
           context: ./teapawt
@@ -61,20 +93,15 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Verify HTTP startup
+        if: steps.check.outputs.build == 'true'
         timeout-minutes: 3
         env:
           NETWORK: ${{ job.services.db.network }}
           TEAPOT_LIMITS_DATABASE_URL: postgres://teapot:test-db-password@db:5432/teapot
         run: ./scripts/test-image.sh "$IMAGE:latest"
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Push tested image
+        if: steps.check.outputs.build == 'true'
         env:
           REVISION: ${{ steps.upstream.outputs.commit }}
         run: |
